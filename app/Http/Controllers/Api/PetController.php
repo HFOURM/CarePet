@@ -37,7 +37,7 @@ class PetController extends Controller
             'special_notes' => $request->special_notes,
         ]);
 
-        return response().json([
+        return response()->json([
             'message' => 'Hewan peliharaan berhasil ditambahkan',
             'data' => $pet
         ], 201);
