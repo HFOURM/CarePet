@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\ServiceController;
 use App\Http\Controllers\Api\QueueController;
+use App\Http\Controllers\Api\PetController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {

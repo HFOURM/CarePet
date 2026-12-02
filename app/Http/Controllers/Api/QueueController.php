@@ -133,7 +133,7 @@ class QueueController extends Controller
                     }
                 }
                 return $bookings;
-            });
+            })  ;
             return response()->json([
                 'message' => 'Booking berhasil diajukan',
                 'data' => $createdBookings
@@ -144,6 +144,15 @@ class QueueController extends Controller
                     'message' => 'Kuota slot atau kandang penuh pada jadwal yang dipilh',
                     'error_code' => $e->getMessage()
                 ], 409);
+            }
+
+            if ($e->getMessage() === 'VALIDATION_TIME_SLOT') {
+                return response()->json([
+                    'message' => 'Harap mengisi time slot untuk layanan grooming',
+                    'errors' => [
+                        'time_slot' => ['Harap mengisi time slot untuk layanan grooming'],
+                    ],
+                ], 422);
             }
             throw $e;
         }

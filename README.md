@@ -57,3 +57,21 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+
+# CarePet Backend API
+
+Backend REST API untuk aplikasi **CarePet** menggunakan **Laravel** dan **Laravel Sanctum**, mencakup autentikasi pengguna, manajemen profil hewan peliharaan, katalog layanan, pengecekan ketersediaan kuota, serta pengajuan *booking* dengan transaksi dan *row-level locking*.
+
+## Prasyarat Lingkungan
+
+- **PHP** (disarankan PHP 8.2 / 8.3 sesuai konfigurasi proyek)
+- **Composer**
+- **MySQL** (atau database sesuai pengaturan `.env`)
+
+## Cara Menjalankan Proyek Secara Lokal
+
+1. **Clone repositori dan masuk ke direktori proyek**
+   ```bash
+   git clone <url-repositori-carepet>
+   cd <folder-proyek>
