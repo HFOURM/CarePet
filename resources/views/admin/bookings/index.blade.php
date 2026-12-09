@@ -13,6 +13,11 @@
         gap: 14px;
         margin-bottom: 20px;
     }
+    .kpi-grid > *,
+    .queue-grid > * {
+        min-width: 0;
+        max-width: 100%;
+    }
     .kpi-card {
         background-color: var(--pure-white);
         border: 1px solid var(--border-color);
@@ -202,15 +207,78 @@
         color: var(--ink-black);
     }
 
-    @media (max-width: 1140px) {
+    @media (max-width: 991px) {
         .kpi-grid {
-            grid-template-columns: repeat(2, 1fr);
+            grid-template-columns: repeat(2, minmax(0, 1fr));
         }
         .queue-grid {
             grid-template-columns: 1fr;
         }
         .detail-panel {
             position: static;
+        }
+        .queue-toolbar {
+            flex-direction: column;
+            align-items: stretch;
+        }
+        .filter-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+        .filter-pill {
+            padding: 6px 11px;
+            font-size: 12px;
+        }
+        .search-form {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+        }
+        .search-input {
+            flex: 1;
+            width: auto;
+            min-width: 0;
+        }
+        .search-form .btn {
+            flex-shrink: 0;
+        }
+        .detail-actions {
+            flex-direction: column;
+        }
+        .detail-actions form,
+        .detail-actions .btn {
+            width: 100%;
+            min-width: 0;
+        }
+    }
+
+    @media (max-width: 767px) {
+        .kpi-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+        .kpi-card {
+            padding: 12px 14px;
+        }
+        .kpi-label {
+            font-size: 11px;
+            margin-bottom: 4px;
+        }
+        .kpi-value {
+            font-size: 20px;
+        }
+    }
+
+    @media (max-width: 479px) {
+        .detail-row {
+            flex-direction: column;
+            gap: 4px;
+        }
+        .detail-val {
+            text-align: left;
         }
     }
 </style>

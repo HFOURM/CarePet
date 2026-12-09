@@ -92,6 +92,29 @@
         display: grid;
         gap: 10px;
     }
+
+    @media (max-width: 991px) {
+        .tab-bar {
+            flex-direction: column;
+            align-items: stretch;
+        }
+        .tab-left {
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            padding-bottom: 4px;
+            -webkit-overflow-scrolling: touch;
+        }
+        .tab-btn {
+            flex-shrink: 0;
+            white-space: nowrap;
+        }
+        .tab-bar > .btn {
+            width: 100%;
+        }
+        .bottom-actions .btn {
+            width: 100%;
+        }
+    }
 </style>
 @endpush
 

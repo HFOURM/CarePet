@@ -169,6 +169,17 @@
             font-size: 12px;
             text-align: center;
         }
+        @media (max-width: 480px) {
+            body {
+                padding: 16px;
+            }
+            .login-card {
+                padding: 24px 20px;
+            }
+            .login-title {
+                font-size: 20px;
+            }
+        }
     </style>
 </head>
 <body>
