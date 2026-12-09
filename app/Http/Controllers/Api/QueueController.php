@@ -12,6 +12,22 @@ use Illuminate\Support\Facades\DB;
 
 class QueueController extends Controller
 {
+    //endpoint GET api/v1/queues: riwayat booking milik pengguna yang login
+    public function index(Request $request)
+    {
+        $bookings = $request->user()
+            ->bookings()
+            ->with(['pet', 'service'])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->get();
+
+        return response()->json([
+            'message' => 'Riwayat booking berhasil dimuat',
+            'data' => $bookings,
+        ]);
+    }
+
     //endpoint POST api/v1/queues
     public function store(Request $request) {
         $request->validate([

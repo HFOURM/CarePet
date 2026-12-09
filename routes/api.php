@@ -21,6 +21,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/pets/{id}', [PetController::class, 'show']);
         Route::patch('/pets/{id}', [PetController::class, 'update']);
         Route::delete('/pets/{id}', [PetController::class, 'destroy']);
+        Route::get('/queues', [QueueController::class, 'index']);
         Route::post('/queues', [QueueController::class, 'store']); 
     });
 });

@@ -53,4 +53,8 @@ class User extends Authenticatable
     public function pets() {
         return $this->hasMany(Pet::class);
     }
+
+    public function bookings() {
+        return $this->hasMany(Booking::class);
+    }
 }
