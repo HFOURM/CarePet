@@ -14,6 +14,11 @@
         align-items: start;
     }
 
+    .manual-grid > * {
+        min-width: 0;
+        max-width: 100%;
+    }
+
     .pill-group {
         display: flex;
         gap: 8px;
@@ -122,9 +127,24 @@
         gap: 14px;
     }
 
-    @media (max-width: 1024px) {
+    .species-breed-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+    }
+
+    @media (max-width: 991px) {
         .manual-grid {
             grid-template-columns: 1fr;
+        }
+        .species-breed-row {
+            grid-template-columns: 1fr;
+        }
+        .btn-row {
+            flex-direction: column-reverse;
+        }
+        .btn-row .btn {
+            width: 100%;
         }
     }
 </style>
@@ -188,7 +208,7 @@
                     </div>
                     <div class="form-group">
                         <label class="form-label">Jenis / ras *</label>
-                        <div style="display:flex; gap:8px;">
+                        <div class="species-breed-row">
                             <input type="text"
                                    name="species"
                                    value="{{ old('species') }}"

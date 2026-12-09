@@ -13,11 +13,21 @@
 </head>
 <body>
 <div class="admin-shell">
-    <aside class="admin-sidebar">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <aside id="admin-sidebar" class="admin-sidebar" aria-label="Sidebar Admin">
         <div>
             <div class="sidebar-brand-wrap">
-                <div class="sidebar-brand">CarePet</div>
-                <div class="sidebar-brand-sub">PANEL ADMIN</div>
+                <div>
+                    <div class="sidebar-brand">CarePet</div>
+                    <div class="sidebar-brand-sub">PANEL ADMIN</div>
+                </div>
+                <button type="button"
+                        id="sidebar-drawer-close"
+                        class="sidebar-drawer-close"
+                        aria-label="Tutup menu navigasi">
+                    &times;
+                </button>
             </div>
 
             <div class="sidebar-group-label">OPERASIONAL</div>
@@ -78,6 +88,24 @@
     </aside>
 
     <div class="admin-main">
+        <div class="mobile-topbar">
+            <div class="mobile-topbar-left">
+                <button type="button"
+                        id="mobile-menu-toggle"
+                        class="mobile-menu-btn"
+                        aria-label="Buka menu navigasi"
+                        aria-controls="admin-sidebar"
+                        aria-expanded="false">
+                    &#9776;
+                </button>
+                <div>
+                    <div class="mobile-topbar-brand">CarePet</div>
+                    <div class="mobile-topbar-sub">PANEL ADMIN</div>
+                </div>
+            </div>
+            <div class="topbar-role-badge" style="background-color: var(--prussian-blue); color: var(--pure-white); border-color: var(--dusk-blue);">Admin</div>
+        </div>
+
         <header class="admin-topbar">
             <div class="breadcrumb-text">
                 <span class="breadcrumb-muted">Operasional</span>
@@ -147,8 +175,40 @@ document.addEventListener('click', function (e) {
 document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
         window.CarePetModal.closeAll();
+        if (window.CarePetDrawer) {
+            window.CarePetDrawer.close();
+        }
     }
 });
+
+window.CarePetDrawer = (function () {
+    const sidebar = document.getElementById('admin-sidebar');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    const openBtn = document.getElementById('mobile-menu-toggle');
+    const closeBtn = document.getElementById('sidebar-drawer-close');
+
+    function open() {
+        if (!sidebar || !backdrop) return;
+        sidebar.classList.add('is-open');
+        backdrop.classList.add('is-open');
+        backdrop.setAttribute('aria-hidden', 'false');
+        if (openBtn) openBtn.setAttribute('aria-expanded', 'true');
+    }
+
+    function close() {
+        if (!sidebar || !backdrop) return;
+        sidebar.classList.remove('is-open');
+        backdrop.classList.remove('is-open');
+        backdrop.setAttribute('aria-hidden', 'true');
+        if (openBtn) openBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    if (openBtn) openBtn.addEventListener('click', open);
+    if (closeBtn) closeBtn.addEventListener('click', close);
+    if (backdrop) backdrop.addEventListener('click', close);
+
+    return { open, close };
+})();
 </script>
 @stack('scripts')
 </body>
