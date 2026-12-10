@@ -8,6 +8,7 @@ use App\Models\Pet;
 use App\Models\Service;
 use App\Models\Slot;
 use App\Models\User;
+use App\Services\GroomingSlotResolver;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -18,6 +19,7 @@ use Illuminate\Validation\Rule;
 class BookingAdminController extends Controller
 {
     private const ACTIVE_STATUSES = ['In Progress', 'approved', 'checked_in'];
+    private const QUOTA_USAGE_STATUSES = ['In Progress', 'approved', 'checked_in', 'complete', 'completed'];
     private const TIMEZONE = 'Asia/Jakarta';
     private const DEFAULT_GROOMING_SLOTS = ['09:00', '11:00', '13:00', '15:00'];
     private const REPLACED_PREFIX = 'replaced:';
@@ -171,6 +173,25 @@ class BookingAdminController extends Controller
         }
 
         DB::transaction(function () use ($booking, $validated) {
+            Service::whereKey($booking->service_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $slotDates = is_null($booking->time_slot)
+                ? $this->bookingNights(
+                    $booking->start_date,
+                    $booking->end_date ?? $booking->start_date
+                )
+                : [$booking->start_date];
+            $slotQuery = Slot::where('service_id', $booking->service_id)
+                ->whereIn('date', $slotDates);
+            if (! is_null($booking->time_slot)) {
+                $slotQuery->where('time_slot', $booking->time_slot);
+            } else {
+                $slotQuery->whereNull('time_slot');
+            }
+            $slots = $slotQuery->orderBy('date')->lockForUpdate()->get();
+
             $lockedBooking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
 
             if ($lockedBooking->status !== 'In Progress') {
@@ -182,17 +203,7 @@ class BookingAdminController extends Controller
                 'rejection_reason' => $validated['rejection_reason'],
             ]);
 
-            $slotQuery = Slot::where('service_id', $lockedBooking->service_id)
-                ->where('date', $lockedBooking->start_date);
-
-            if (! is_null($lockedBooking->time_slot)) {
-                $slotQuery->where('time_slot', $lockedBooking->time_slot);
-            } else {
-                $slotQuery->whereNull('time_slot');
-            }
-
-            $slot = $slotQuery->lockForUpdate()->first();
-            if ($slot) {
+            foreach ($slots as $slot) {
                 $slot->increment('remaining_quota');
             }
         });
@@ -286,41 +297,67 @@ class BookingAdminController extends Controller
 
     private function resolveEffectiveGroomingTimes(?int $serviceId, string $date, bool $includeDefaults = true)
     {
-        $rawSlots = $serviceId
-            ? Slot::where('service_id', $serviceId)
-                ->where('date', $date)
-                ->orderBy('time_slot')
-                ->get()
-            : collect();
+        return app(GroomingSlotResolver::class)->forDate(
+            $serviceId,
+            $date,
+            $includeDefaults
+        );
+    }
 
-        $replacedTimes = [];
-        $activeDbSlots = collect();
-
-        foreach ($rawSlots as $slot) {
-            $oldTime = $this->extractReplacedFromTime($slot->time_slot);
-            if ($oldTime !== null) {
-                $replacedTimes[$oldTime] = true;
-                continue;
-            }
-
-            if (! empty($slot->time_slot)) {
-                $activeDbSlots->put($slot->time_slot, $slot);
-            }
+    private function bookingNights(string $startDate, string $endDate): array
+    {
+        $night = Carbon::parse($startDate, self::TIMEZONE)->startOfDay();
+        $checkout = Carbon::parse($endDate, self::TIMEZONE)->startOfDay();
+        if (! $checkout->gt($night)) {
+            return [$night->toDateString()];
         }
 
-        $baseTimes = $includeDefaults ? self::DEFAULT_GROOMING_SLOTS : [];
-        $filteredDefaults = array_values(array_filter(
-            $baseTimes,
-            fn ($t) => ! isset($replacedTimes[$t])
-        ));
+        $nights = [];
+        while ($night->lt($checkout)) {
+            $nights[] = $night->toDateString();
+            $night->addDay();
+        }
 
-        $times = collect($filteredDefaults)
-            ->merge($activeDbSlots->keys())
-            ->unique()
-            ->sort()
-            ->values();
+        return $nights;
+    }
 
-        return [$times, $activeDbSlots];
+    private function activeBoardingCount(int $serviceId, string $date, bool $lock = false): int
+    {
+        $query = Booking::where('service_id', $serviceId)
+            ->whereIn('status', self::ACTIVE_STATUSES)
+            ->where('start_date', '<=', $date)
+            ->where(function ($q) use ($date) {
+                $q->whereNull('end_date')
+                    ->orWhere('end_date', '>', $date)
+                    ->orWhere(function ($sameDay) use ($date) {
+                        $sameDay->where('start_date', $date)
+                            ->where('end_date', $date);
+                    });
+            });
+
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->count();
+    }
+
+    private function boardingNightAvailability(int $serviceId, string $date, int $capacity): array
+    {
+        $booked = Booking::where('service_id', $serviceId)
+            ->whereIn('status', self::QUOTA_USAGE_STATUSES)
+            ->where('start_date', '<=', $date)
+            ->where(function ($q) use ($date) {
+                $q->whereNull('end_date')
+                    ->orWhere('end_date', '>', $date)
+                    ->orWhere(fn ($sameDay) => $sameDay->where('start_date', $date)->where('end_date', $date));
+            })
+            ->count();
+
+        return [
+            'booked' => $booked,
+            'remaining' => max(0, $capacity - $booked),
+        ];
     }
 
     private function buildManualServiceOptions()
@@ -397,7 +434,7 @@ class BookingAdminController extends Controller
         $boardingSvcId = $selectedOption['boarding_service_id'] ?? null;
         $cap = (int) ($selectedOption['grooming_capacity'] ?? 3);
 
-        if ($mode === 'grooming') {
+        if (in_array($mode, ['grooming', 'combo'], true)) {
             [$allTimes, $activeDbSlots] = $this->resolveEffectiveGroomingTimes($groomingSvcId, $selectedDate, true);
 
             $slotItems = $allTimes->map(function ($time) use ($activeDbSlots, $groomingSvcId, $selectedDate, $cap) {
@@ -439,16 +476,15 @@ class BookingAdminController extends Controller
         }
 
         if (in_array($mode, ['boarding', 'combo'], true) && $boardingSvcId) {
-            $usedBoardingCount = Booking::where('service_id', $boardingSvcId)
-                ->whereIn('status', self::ACTIVE_STATUSES)
-                ->where('start_date', '<=', $selectedDate)
-                ->where(function ($q) use ($selectedDate) {
-                    $q->whereNull('end_date')
-                        ->orWhere('end_date', '>=', $selectedDate);
-                })
-                ->count();
-
-            $remainingBoardingCount = max(0, $boardingCapacity - $usedBoardingCount);
+            $nightlyAvailability = collect(
+                $this->bookingNights($selectedDate, $selectedEndDate)
+            )->map(fn ($night) => $this->boardingNightAvailability(
+                $boardingSvcId,
+                $night,
+                (int) $boardingCapacity
+            ));
+            $usedBoardingCount = (int) ($nightlyAvailability->max('booked') ?? 0);
+            $remainingBoardingCount = (int) ($nightlyAvailability->min('remaining') ?? 0);
         }
 
         return response()
@@ -480,7 +516,7 @@ class BookingAdminController extends Controller
             'age' => ['nullable', 'integer', 'min:0', 'max:40'],
             'start_date' => ['nullable', 'date'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
-            'time_slot' => ['nullable', 'string', 'max:30'],
+            'time_slot' => ['nullable', 'date_format:H:i'],
             'animal_condition_reason' => ['nullable', 'string', 'max:500'],
         ], [
             'owner_name.required' => 'Nama pemilik wajib diisi.',
@@ -499,12 +535,15 @@ class BookingAdminController extends Controller
                 $endDate = $optionKey === 'grooming'
                     ? $today
                     : ($validated['end_date'] ?: $startDate);
-                $timeSlot = $optionKey === 'grooming'
+                $timeSlot = in_array($optionKey, ['grooming', 'combo'], true)
                     ? ($validated['time_slot'] ?: null)
                     : null;
+                if ($timeSlot !== null) {
+                    $timeSlot = Carbon::createFromFormat('H:i', $timeSlot)->format('H:i:s');
+                }
 
                 $groomingSvc = Service::where('type', 'grooming')->lockForUpdate()->first();
-                if (! $groomingSvc && $optionKey === 'grooming') {
+                if (! $groomingSvc && in_array($optionKey, ['grooming', 'combo'], true)) {
                     $groomingSvc = Service::create([
                         'name' => 'Grooming',
                         'type' => 'grooming',
@@ -527,6 +566,8 @@ class BookingAdminController extends Controller
                     $targetService = $groomingSvc;
                 } elseif ($optionKey === 'boarding') {
                     $targetService = $boardingSvc;
+                } elseif ($optionKey === 'combo') {
+                    $targetService = $groomingSvc;
                 } else {
                     $targetService = Service::where('type', 'combo')
                         ->orWhere(function ($q) {
@@ -544,12 +585,18 @@ class BookingAdminController extends Controller
                     throw new \RuntimeException('Layanan belum tersedia di database.');
                 }
 
-                $needsGroomingQuota = $optionKey === 'grooming';
+                $needsGroomingQuota = in_array($optionKey, ['grooming', 'combo'], true);
                 $needsBoardingQuota = in_array($optionKey, ['boarding', 'combo'], true);
 
                 if ($needsGroomingQuota && $groomingSvc) {
                     if (! $timeSlot) {
                         throw new \RuntimeException('Pilih sesi jam yang tersedia terlebih dahulu untuk layanan grooming.');
+                    }
+
+                    $slotResolver = app(GroomingSlotResolver::class);
+                    [$configuredTimes] = $slotResolver->forDate($groomingSvc->id, $startDate);
+                    if (! $slotResolver->containsTime($configuredTimes, $timeSlot)) {
+                        throw new \RuntimeException('Sesi grooming tidak tersedia pada tanggal tersebut.');
                     }
 
                     $slot = Slot::where('service_id', $groomingSvc->id)
@@ -577,17 +624,29 @@ class BookingAdminController extends Controller
                 }
 
                 if ($needsBoardingQuota && $boardingSvc) {
-                    $activeInRange = Booking::where('service_id', $boardingSvc->id)
-                        ->whereIn('status', self::ACTIVE_STATUSES)
-                        ->where('start_date', '<=', $endDate)
-                        ->where(function ($q) use ($startDate) {
-                            $q->whereNull('end_date')
-                                ->orWhere('end_date', '>=', $startDate);
-                        })
-                        ->count();
+                    foreach ($this->bookingNights($startDate, $endDate) as $night) {
+                        $slot = Slot::where('service_id', $boardingSvc->id)
+                            ->where('date', $night)
+                            ->whereNull('time_slot')
+                            ->lockForUpdate()
+                            ->first();
 
-                    if ($activeInRange >= (int) $boardingSvc->max_capacity) {
-                        throw new \RuntimeException("Kapasitas kandang penitipan ({$boardingSvc->max_capacity}) pada rentang tanggal tersebut sudah penuh.");
+                        if ($slot) {
+                            if ((int) $slot->remaining_quota <= 0) {
+                                throw new \RuntimeException("Kuota kandang pada {$night} sudah penuh.");
+                            }
+                            $slot->decrement('remaining_quota');
+                            continue;
+                        }
+
+                        $activeInNight = $this->activeBoardingCount(
+                            $boardingSvc->id,
+                            $night,
+                            true
+                        );
+                        if ($activeInNight >= (int) $boardingSvc->max_capacity) {
+                            throw new \RuntimeException("Kapasitas kandang penitipan ({$boardingSvc->max_capacity}) pada {$night} sudah penuh.");
+                        }
                     }
                 }
 
@@ -625,6 +684,43 @@ class BookingAdminController extends Controller
                 $notes = $conditionNote !== ''
                     ? "{$prefix} {$conditionNote}"
                     : $prefix;
+
+                if ($optionKey === 'combo') {
+                    if (! $groomingSvc || ! $boardingSvc) {
+                        throw new \RuntimeException(
+                            'Layanan Grooming dan Penitipan harus tersedia untuk booking Gabungan.'
+                        );
+                    }
+
+                    $bookingTimestamp = Carbon::now(self::TIMEZONE);
+                    $groomingBooking = Booking::create([
+                        'user_id' => $owner->id,
+                        'pet_id' => $pet->id,
+                        'service_id' => $groomingSvc->id,
+                        'start_date' => $startDate,
+                        'end_date' => null,
+                        'time_slot' => $timeSlot,
+                        'status' => 'In Progress',
+                        'animal_condition_reason' => $notes,
+                        'created_at' => $bookingTimestamp,
+                        'updated_at' => $bookingTimestamp,
+                    ]);
+
+                    Booking::create([
+                        'user_id' => $owner->id,
+                        'pet_id' => $pet->id,
+                        'service_id' => $boardingSvc->id,
+                        'start_date' => $startDate,
+                        'end_date' => $endDate,
+                        'time_slot' => null,
+                        'status' => 'In Progress',
+                        'animal_condition_reason' => $notes,
+                        'created_at' => $bookingTimestamp,
+                        'updated_at' => $bookingTimestamp,
+                    ]);
+
+                    return $groomingBooking;
+                }
 
                 return Booking::create([
                     'user_id' => $owner->id,
@@ -694,15 +790,10 @@ class BookingAdminController extends Controller
             $sessionRows = $allTimes->map(function ($time) use ($activeDbSlots, $activeService, $selectedDate, $cap) {
                 $usedCount = Booking::where('service_id', $activeService->id)
                     ->where('start_date', $selectedDate)
-                    ->where('time_slot', $time)
-                    ->whereIn('status', self::ACTIVE_STATUSES)
+                    ->whereTime('time_slot', $time)
+                    ->whereIn('status', self::QUOTA_USAGE_STATUSES)
                     ->count();
-
-                if ($activeDbSlots->has($time)) {
-                    $remaining = max(0, (int) $activeDbSlots[$time]->remaining_quota);
-                } else {
-                    $remaining = max(0, $cap - $usedCount);
-                }
+                $remaining = max(0, $cap - $usedCount);
 
                 return [
                     'slot_id' => $activeDbSlots->has($time) ? $activeDbSlots[$time]->id : null,
@@ -722,21 +813,24 @@ class BookingAdminController extends Controller
 
         $usedD1 = 0;
         $usedD2 = 0;
+        $remainingD1 = $boardingCapacity;
+        $remainingD2 = $boardingCapacity;
 
         if ($boardingService) {
-            $usedD1 = Booking::where('service_id', $boardingService->id)
-                ->whereIn('status', self::ACTIVE_STATUSES)
-                ->where('start_date', '<=', $date1)
-                ->where(function ($q) use ($date1) {
-                    $q->whereNull('end_date')->orWhere('end_date', '>=', $date1);
-                })->count();
-
-            $usedD2 = Booking::where('service_id', $boardingService->id)
-                ->whereIn('status', self::ACTIVE_STATUSES)
-                ->where('start_date', '<=', $date2)
-                ->where(function ($q) use ($date2) {
-                    $q->whereNull('end_date')->orWhere('end_date', '>=', $date2);
-                })->count();
+            $night1 = $this->boardingNightAvailability(
+                $boardingService->id,
+                $date1,
+                $boardingCapacity
+            );
+            $night2 = $this->boardingNightAvailability(
+                $boardingService->id,
+                $date2,
+                $boardingCapacity
+            );
+            $usedD1 = $night1['booked'];
+            $usedD2 = $night2['booked'];
+            $remainingD1 = $night1['remaining'];
+            $remainingD2 = $night2['remaining'];
         }
 
         $boardingSummary = [
@@ -745,11 +839,11 @@ class BookingAdminController extends Controller
             'date_1' => $date1,
             'date_1_label' => Carbon::parse($date1, self::TIMEZONE)->translatedFormat('d M Y'),
             'used_1' => $usedD1,
-            'rem_1' => max(0, $boardingCapacity - $usedD1),
+            'rem_1' => $remainingD1,
             'date_2' => $date2,
             'date_2_label' => Carbon::parse($date2, self::TIMEZONE)->translatedFormat('d M Y'),
             'used_2' => $usedD2,
-            'rem_2' => max(0, $boardingCapacity - $usedD2),
+            'rem_2' => $remainingD2,
         ];
 
         $historyBookings = Booking::with(['user', 'pet', 'service'])

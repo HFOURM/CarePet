@@ -23,5 +23,6 @@ Route::prefix('v1')->group(function () {
         Route::delete('/pets/{id}', [PetController::class, 'destroy']);
         Route::get('/queues', [QueueController::class, 'index']);
         Route::post('/queues', [QueueController::class, 'store']); 
+        Route::patch('/queues/{id}/cancel', [QueueController::class, 'cancel']);
     });
 });
