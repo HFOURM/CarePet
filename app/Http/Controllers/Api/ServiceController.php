@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\Service;
 use App\Models\Slot;
+use App\Services\GroomingSlotResolver;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 
 class ServiceController extends Controller
@@ -36,17 +38,11 @@ class ServiceController extends Controller
         $activeStatuses = ['In Progress', 'approved', 'checked_in'];
 
         if ($service->type === 'grooming') {
-            //daftar jam operasional petshop per jam
-            $operationalHours = ['09:00:00', '10:00:00', '11:00:00', '13:00:00', '14:00:00', '15:00:00', '16:00:00'];
+            [$operationalHours, $activeDbSlots] = app(GroomingSlotResolver::class)
+                ->forDate($service->id, $date);
             $availability = [];
 
             foreach ($operationalHours as $timeSlot) {
-                //mengecek apakah admin mengatur kuota khusus di tabel slots
-                $customSlot = Slot::where('service_id', $service->id)
-                    ->where('date', $date)
-                    ->where('time_slot', $timeSlot)
-                    ->first();
-                
                 //menghitung jumlah booking aktif pada tanggal dan jam yang dipilih
                 $bookedCount = Booking::where('service_id', $service->id)
                     ->where('start_date', $date)
@@ -54,12 +50,14 @@ class ServiceController extends Controller
                     ->whereIn('status', $activeStatuses)
                     ->count();
 
-                $maxCapacity = $customSlot ? $customSlot->remaining_quota : $service->max_capacity;
-                $remaining = max(0, $maxCapacity - $bookedCount);
+                $customSlot = $activeDbSlots->get($timeSlot);
+                $remaining = $customSlot
+                    ? max(0, (int) $customSlot->remaining_quota)
+                    : max(0, (int) $service->max_capacity - $bookedCount);
 
                 $availability[] = [
-                    'time_slot' => substr($timeSlot, 0, 5), //format HH:MM
-                    'max_capacity' => $maxCapacity,
+                    'time_slot' => substr((string) $timeSlot, 0, 5), //format HH:MM
+                    'max_capacity' => (int) $service->max_capacity,
                     'booked' => $bookedCount,
                     'remaining_quota' => $remaining,
                     'is_available' => $remaining > 0,
@@ -74,28 +72,33 @@ class ServiceController extends Controller
             ], 200);
         }
 
-        //logic untuk penitipan hewan per malam
-        $endDate = $request->end_date?? $date;
+        //Penitipan dihitung per malam; tanggal checkout tidak menahan kandang.
+        $endDate = $request->end_date ?? $date;
+        $nightlyAvailability = [];
+        foreach ($this->bookingNights($date, $endDate) as $night) {
+            $customSlot = Slot::where('service_id', $service->id)
+                ->where('date', $night)
+                ->whereNull('time_slot')
+                ->first();
+            $bookedCount = $this->activeBoardingCount(
+                $service->id,
+                $night,
+                $activeStatuses
+            );
+            $remaining = $customSlot
+                ? max(0, (int) $customSlot->remaining_quota)
+                : max(0, (int) $service->max_capacity - $bookedCount);
 
-        $customSlot = Slot::where('service_id', $service->id)
-            ->where('date', $date)
-            ->whereNull('time_slot')
-            ->first();
+            $nightlyAvailability[] = [
+                'date' => $night,
+                'booked' => $bookedCount,
+                'remaining_quota' => $remaining,
+                'is_available' => $remaining > 0,
+            ];
+        }
 
-        //hitung kandang yang tersedia pada tanggal dan jam yang diajukan
-        $bookedCount = Booking::where('service_id', $service->id)
-            ->whereIn('status', $activeStatuses)
-            ->where(function ($query) use ($date, $endDate) {
-                $query->where('start_date', '<=', $endDate) 
-                    ->where(function ($q) use ($date) {
-                        $q->where('end_date', '>=', $date)
-                        ->orWhereNull('end_date');
-                    });
-            })
-            ->count();
-            
-        $maxCapacity = $customSlot ? $customSlot->remaining_quota : $service->max_capacity;
-        $remaining = max(0, $maxCapacity - $bookedCount);
+        $remaining = min(array_column($nightlyAvailability, 'remaining_quota'));
+        $bookedCount = max(array_column($nightlyAvailability, 'booked'));
 
         return response()->json([
             'message' => 'Cek ketersediaan kandang penitipan berhasil',
@@ -103,10 +106,47 @@ class ServiceController extends Controller
             'type' => $service->type,
             'start_date' => $date,
             'end_date' => $endDate,
-            'max_capacity' => $maxCapacity,
+            'max_capacity' => (int) $service->max_capacity,
             'booked' => $bookedCount,
             'remaining_quota' => $remaining,
             'is_available' => $remaining > 0,
+            'nights' => $nightlyAvailability,
         ], 200);
+    }
+
+    private function bookingNights(string $startDate, string $endDate): array
+    {
+        $night = Carbon::parse($startDate)->startOfDay();
+        $checkout = Carbon::parse($endDate)->startOfDay();
+        if (! $checkout->gt($night)) {
+            return [$night->toDateString()];
+        }
+
+        $nights = [];
+        while ($night->lt($checkout)) {
+            $nights[] = $night->toDateString();
+            $night->addDay();
+        }
+
+        return $nights;
+    }
+
+    private function activeBoardingCount(
+        int $serviceId,
+        string $date,
+        array $activeStatuses
+    ): int {
+        return Booking::where('service_id', $serviceId)
+            ->whereIn('status', $activeStatuses)
+            ->where('start_date', '<=', $date)
+            ->where(function ($q) use ($date) {
+                $q->whereNull('end_date')
+                    ->orWhere('end_date', '>', $date)
+                    ->orWhere(function ($sameDay) use ($date) {
+                        $sameDay->where('start_date', $date)
+                            ->where('end_date', $date);
+                    });
+            })
+            ->count();
     }
 }

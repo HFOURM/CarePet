@@ -304,7 +304,21 @@
                                    class="form-control">
                         </div>
                     </div>
-                    <input type="hidden" name="time_slot" value="">
+                    @php
+                        $activeSlotObj = $slotItems->firstWhere('time_slot', $selectedSlot);
+                        $remText = $activeSlotObj
+                            ? ($activeSlotObj['is_full'] ? 'Penuh' : 'tersisa ' . $activeSlotObj['remaining'] . ' slot')
+                            : 'Belum ada slot tersedia';
+                    @endphp
+                    <div class="form-group">
+                        <label for="slot-status-text" class="form-label">Jam Grooming tersedia *</label>
+                        <input type="hidden" name="time_slot" id="time-slot-input" value="{{ $selectedSlot }}">
+                        <input type="text"
+                               id="slot-status-text"
+                               value="{{ $selectedSlot ? str_replace(':', '.', $selectedSlot) . ' • ' . $remText : $remText }}"
+                               class="form-control"
+                               readonly>
+                    </div>
                 @endif
 
                 <div class="form-group" style="margin-bottom:0;">
@@ -336,7 +350,7 @@
                 </div>
 
                 @if ($selectedOption)
-                    @if ($mode === 'grooming')
+                    @if (in_array($mode, ['grooming', 'combo'], true))
                         <div class="slot-list">
                             @foreach ($slotItems as $item)
                                 @php
