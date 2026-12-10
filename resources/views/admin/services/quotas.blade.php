@@ -87,10 +87,8 @@
         flex-wrap: wrap;
     }
 
-    .info-list {
-        margin-top: 16px;
-        display: grid;
-        gap: 10px;
+    .boarding-capacity-actions {
+        margin-top: 0;
     }
 
     @media (max-width: 991px) {
@@ -328,6 +326,7 @@
                                    name="max_capacity"
                                    min="1"
                                    max="500"
+                                   step="1"
                                    value="{{ old('max_capacity', $boardingSummary['capacity']) }}"
                                    class="form-control"
                                    required>
@@ -351,16 +350,7 @@
                             </div>
                         @endif
 
-                        <div class="info-list">
-                            <div class="info-callout">
-                                Kapasitas tidak boleh lebih kecil dari jumlah booking aktif, termasuk pengajuan <strong>In Progress</strong>. Perubahan yang tidak valid ditolak.
-                            </div>
-                            <div class="info-callout">
-                                Penitipan diperiksa untuk setiap malam. Booking gabungan hanya berhasil jika slot grooming dan seluruh malam tersedia.
-                            </div>
-                        </div>
-
-                        <div class="bottom-actions">
+                        <div class="bottom-actions boarding-capacity-actions">
                             <span></span>
                             <button type="submit" class="btn btn-primary">Simpan kapasitas</button>
                         </div>
@@ -552,6 +542,48 @@
 
 @push('scripts')
 <script>
+document.addEventListener('DOMContentLoaded', function () {
+    const capacityInput = document.getElementById('boarding-max-cap');
+    if (!capacityInput) {
+        return;
+    }
+
+    const sanitizeCapacity = function () {
+        capacityInput.value = capacityInput.value.replace(/\D/g, '').replace(/^0+/, '');
+        capacityInput.setCustomValidity('');
+    };
+
+    capacityInput.addEventListener('keydown', function (event) {
+        if (['-', '+', 'e', 'E', '.', ','].includes(event.key)) {
+            event.preventDefault();
+        }
+    });
+
+    capacityInput.addEventListener('input', sanitizeCapacity);
+
+    capacityInput.addEventListener('paste', function (event) {
+        event.preventDefault();
+        capacityInput.value = event.clipboardData.getData('text').replace(/\D/g, '').replace(/^0+/, '');
+        sanitizeCapacity();
+    });
+
+    capacityInput.addEventListener('blur', function () {
+        sanitizeCapacity();
+        if (!capacityInput.value || Number(capacityInput.value) < 1) {
+            capacityInput.value = capacityInput.min || '1';
+        }
+    });
+
+    capacityInput.form.addEventListener('submit', function (event) {
+        const capacity = Number(capacityInput.value);
+        if (!capacityInput.value || !Number.isInteger(capacity) || capacity < 1) {
+            event.preventDefault();
+            capacityInput.setCustomValidity('Masukkan kapasitas minimal 1.');
+            capacityInput.reportValidity();
+        }
+    });
+});
+
 function openAddSlotModal() {
     document.getElementById('modal-slot-title').textContent = 'Tambah sesi jam';
     document.getElementById('slot-original-time').value = '';
